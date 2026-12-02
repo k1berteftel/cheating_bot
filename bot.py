@@ -11,11 +11,8 @@ from aiogram_dialog import setup_dialogs
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from apscheduler.jobstores.sqlalchemy import SQLAlchemyJobStore
 
 from middlewares import TransferObjectsMiddleware
-from storage.nats_storage import NatsStorage
-from utils.nats_connect import connect_to_nats
 from database.build import PostgresBuild
 from database.model import Base
 from config_data.config import load_config, Config
@@ -49,20 +46,14 @@ config: Config = load_config()
 async def main():
     database = PostgresBuild(config.db.dns)
     #await database.drop_tables(Base)
-    #await database.create_tables(Base)
+    # await database.create_tables(Base)
     session = database.session()
 
-    #jobstores = {
-        #'default': SQLAlchemyJobStore(config.db.dns)
-    #}
-    scheduler: AsyncIOScheduler = AsyncIOScheduler()  #jobstores=jobstores
+    scheduler: AsyncIOScheduler = AsyncIOScheduler()
     scheduler.start()
 
-    #nc, js = await connect_to_nats(servers=config.nats.servers)
-    #storage: NatsStorage = await NatsStorage(nc=nc, js=js).create_storage()
-
     bot = Bot(token=config.bot.token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
-    dp = Dispatcher()#storage=storage)
+    dp = Dispatcher()
 
     # подключаем роутеры
     dp.include_routers(user_router, *get_dialogs())

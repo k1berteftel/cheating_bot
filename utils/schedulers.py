@@ -1,90 +1,102 @@
-import asyncio
-from aiogram import Bot
-from aiogram import Bot
-from aiogram_dialog import DialogManager
-from aiogram.types import InlineKeyboardMarkup, Message
-from datetime import datetime, timedelta
+import argparse
+import logging
+import sys
+from datetime import datetime, time, timedelta
+
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from database.action_data_class import DataInteraction
 
-from utils.request_funcs import add_fill_task
-from utils.data_funcs import get_sub_groups, collect_fill_group, format_data, check_remains_sum
-
-
-async def sort_groups(channel: str, cookies: str, group: list[int], male_d: str, date: datetime) -> tuple[list[int], datetime]:
-    new_group = group[:12:] if date.hour == 10 else group[0:4]
-    await fill_queue(cookies, new_group, channel, male_d, date)
-    males = {
-        'any': 0,
-        'women': 1,
-        'men': 2
-    }
-    male = males[male_d]
-    if 300 <= sum(group) < 650:
-        await add_fill_task(cookies, channel, 12, male, date.replace(hour=22), 5, 8)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=0) + timedelta(days=1), 5, 21)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=4, minute=20) + timedelta(days=1), 5, 10)
-        await add_fill_task(cookies, channel, 20, male, date.replace(hour=6, minute=25) + timedelta(days=1), 5, 5)
-    elif 650 <= sum(group) <= 1000:
-        await add_fill_task(cookies, channel, 20, male, date.replace(hour=22), 5, 6)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=0) + timedelta(days=1), 5, 10)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=2, minute=29) + timedelta(days=1), 5, 15)
-        await add_fill_task(cookies, channel, 11, male, date.replace(hour=5) + timedelta(days=1), 0)
-        await add_fill_task(cookies, channel, 13, male, date.replace(hour=6) + timedelta(days=1), 0)
-        await add_fill_task(cookies, channel, 20, male, date.replace(hour=7) + timedelta(days=1), 0)
-    elif 1000 < sum(group) <= 1300:
-        await add_fill_task(cookies, channel, 18, male, date.replace(hour=22), 0)
-        await add_fill_task(cookies, channel, 12, male, date.replace(hour=23), 0)
-        await add_fill_task(cookies, channel, 14, male, date.replace(hour=0) + timedelta(days=1), 5, 7)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=2, minute=19) + timedelta(days=1), 5, 10)
-        await add_fill_task(cookies, channel, 24, male, date.replace(hour=4, minute=30) + timedelta(days=1), 5, 3)
-        await add_fill_task(cookies, channel, 45, male, date.replace(hour=6, minute=30) + timedelta(days=1), 5, 4)
-    elif 1300 < sum(group) <= 1600:
-        await add_fill_task(cookies, channel, 20, male, date.replace(hour=22), 0)
-        await add_fill_task(cookies, channel, 15, male, date.replace(hour=23), 0)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=0) + timedelta(days=1), 5, 6)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=1) + timedelta(days=1), 5, 7)
-        await add_fill_task(cookies, channel, 10, male, date.replace(hour=3) + timedelta(days=1), 5, 12)
-        await add_fill_task(cookies, channel, 30, male, date.replace(hour=5, minute=35) + timedelta(days=1), 5, 2)
-        await add_fill_task(cookies, channel, 30, male, date.replace(hour=7) + timedelta(days=1), 0)
-    new_date = date.replace(hour=8) + timedelta(days=1)
-    group = group[-2::] if date.hour == 10 else group[14::]
-    return group, new_date
+from utils.data_funcs import MIN_FILL_VOLUME, get_sub_groups
+from utils.request_funcs import create_task
 
 
-async def start_fill_process(account: str, user_id: int, channel: str, volume: int, male: str, date: datetime, bot: Bot):
-    await bot.send_message(
-        chat_id=user_id,
-        text='Процесс накрутки был успешно запущен'
+logger = logging.getLogger(__name__)
+
+
+def start_fill_process(
+    scheduler: AsyncIOScheduler,
+    channel: str,
+    volume: int,
+    date: datetime,
+) -> int:
+    if date.tzinfo is None:
+        date = date.replace(tzinfo=scheduler.timezone)
+    if date <= datetime.now(scheduler.timezone):
+        raise ValueError('Выберите дату и время в будущем')
+
+    morning = date.hour == 10
+    group = get_sub_groups(volume, 'morning' if morning else 'evening')
+    job_ids = []
+    try:
+        for hour, quantity in enumerate(group):
+            job = scheduler.add_job(
+                create_task,
+                trigger='date',
+                run_date=date + timedelta(hours=hour),
+                args=[channel, quantity],
+            )
+            job_ids.append(job.id)
+    except Exception:
+        for job_id in job_ids:
+            scheduler.remove_job(job_id)
+        raise
+    return len(job_ids)
+
+
+def fill_schedule(
+    volumes: tuple[int, ...] = (24, 100, 500, 1000, 2000),
+    start_times: tuple[time, ...] = (time(10), time(18)),
+) -> None:
+    """Печатает отчёт по тестовым сценариям для передачи заказчику."""
+    tomorrow = datetime.now(AsyncIOScheduler().timezone).date() + timedelta(days=1)
+    logger.info(
+        "Проверка расписания добавления подписчиков\n"
+        "В отчёте приведены результаты расчёта. Заявки в сервис не отправлялись."
     )
-    group = get_sub_groups(volume, 'morning' if date.hour == 10 else 'evening')
-    print(group)
-    cookies = account + '.json'
-    print(cookies)
-    if 300 <= sum(group) <= 1600:
-        group, date = await sort_groups(channel, cookies, group, male, date)
-    await fill_queue(cookies, group, channel, male, date)
+    for volume in volumes:
+        for start_time in start_times:
+            # Планировщик остаётся выключенным. Заявки доступны для чтения.
+            scheduler = AsyncIOScheduler()
+            start = datetime.combine(tomorrow, start_time, tzinfo=scheduler.timezone)
+            count = start_fill_process(scheduler, "https://t.me/example", volume, start)
+            jobs = sorted(scheduler.get_jobs(), key=lambda job: job.trigger.run_date)
+            quantities = [job.args[1] for job in jobs]
+            if (
+                count != MIN_FILL_VOLUME
+                or len(jobs) != count
+                or any(quantity < 1 for quantity in quantities)
+                or abs(sum(quantities) - volume) > volume // 20
+            ):
+                raise AssertionError(f"Некорректные заявки для объёма {volume} на {start:%H:%M}")
+
+            total = sum(quantities)
+            difference = total - volume
+            logger.info("\nЗаказ на %d подписчиков, старт в %s", volume, start.strftime("%H:%M"))
+            logger.info("Подписчиков по расписанию — %d", total)
+            logger.info("Количество почасовых заявок — %d", count)
+            logger.info("Отклонение от заказа — %+.2f%%", difference * 100 / volume)
+            if difference == 0:
+                logger.info("Запланированный объём совпадает с заказом.")
+            elif difference < 0:
+                logger.info("Запланировано на %d меньше, чем запрошено.", -difference)
+            else:
+                logger.info("Запланировано на %d больше, чем запрошено.", difference)
+
+            logger.info("Расписание по времени")
+            for job, quantity in zip(jobs, quantities):
+                run_at = job.trigger.run_date
+                day = "День старта" if run_at.date() == start.date() else "Следующий день"
+                logger.info("  %s, %s — %d (%d процента)", day, run_at.strftime("%H:%M"), quantity, round(quantity/volume*100, 2))
 
 
-async def fill_queue(cookies: str, group: list[int], channel: str, male: str, time: datetime):
-    result = check_remains_sum(group)
-    if type(result) == int:
-        hours = len(group)
-        group = []
-        await add_fill_task(cookies, *format_data(channel, result, male, time, hours))
-    elif group[0] < 10:
-        old_len = len(group)
-        group, volume = collect_fill_group(group)
-        new_len = len(group)
-        print('short fill: ', *format_data(channel, volume, male, time, old_len - new_len))
-        await add_fill_task(cookies, *format_data(channel, volume, male, time, old_len - new_len))
-        time += timedelta(hours=old_len - new_len)
-    else:
-        volume = group.pop(0)
-        print('basic fill: ', *format_data(channel, volume, male, time))
-        await add_fill_task(cookies, *format_data(channel, volume, male, time))
-        time += timedelta(hours=1)
-    if len(group) == 0:
-        return
-    await fill_queue(cookies, group, channel, male, time)
-
+# if __name__ == "__main__":
+#     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
+#     logging.getLogger("apscheduler.scheduler").setLevel(logging.WARNING)
+#     parser = argparse.ArgumentParser(description="Отчёт по тестовым расчётам расписания")
+#     parser.add_argument("--volumes", nargs="+", type=int, help="Объёмы заказов через пробел")
+#     args = parser.parse_args()
+#     if args.volumes is None:
+#         fill_schedule()
+#     else:
+#         if any(volume < MIN_FILL_VOLUME for volume in args.volumes):
+#             parser.error(f"Минимальный объём заказа — {MIN_FILL_VOLUME} подписчика")
+#         fill_schedule(volumes=tuple(args.volumes))

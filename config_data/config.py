@@ -10,7 +10,6 @@ from environs import Env
 @dataclass
 class tg_bot:
     token: str
-    admin_ids: list[int]
 
 
 @dataclass
@@ -19,15 +18,17 @@ class DB:
 
 
 @dataclass
-class NatsConfig:
-    servers: list[str]
+class SexySMM:
+    api_key: str
+    service_id: str
+
 
 
 @dataclass
 class Config:
     bot: tg_bot
     db: DB
-    nats: NatsConfig
+    sexysmm: SexySMM
 
 
 def load_config(path: str | None = None) -> Config:
@@ -36,13 +37,13 @@ def load_config(path: str | None = None) -> Config:
 
     return Config(
         bot=tg_bot(
-            token=env('token'),
-            admin_ids=list(map(int, env.list('admins')))
-            ),
+            token=env('token')
+        ),
         db=DB(
             dns=env('dns')
         ),
-        nats=NatsConfig(
-            servers=env.list('nats')
+        sexysmm=SexySMM(
+            api_key=env('sexysmm_api_key'),
+            service_id=env('sexysmm_service_id')
         )
     )
