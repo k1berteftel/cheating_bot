@@ -10,7 +10,8 @@ from aiogram import Bot, Dispatcher
 from aiogram_dialog import setup_dialogs
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
+from database.fill_orders import FillOrders
+from utils.fill_worker import run_fill_worker
 
 from middlewares import TransferObjectsMiddleware
 from database.build import PostgresBuild
@@ -46,11 +47,10 @@ config: Config = load_config()
 async def main():
     database = PostgresBuild(config.db.dns)
     #await database.drop_tables(Base)
-    # await database.create_tables(Base)
+    await database.create_tables(Base)
     session = database.session()
 
-    scheduler: AsyncIOScheduler = AsyncIOScheduler()
-    scheduler.start()
+    store = FillOrders(session)
 
     bot = Bot(token=config.bot.token, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
     dp = Dispatcher()
@@ -64,13 +64,22 @@ async def main():
     # запуск
     await bot.delete_webhook(drop_pending_updates=True)
     setup_dialogs(dp)
+    stop_worker = asyncio.Event()
+    worker = asyncio.create_task(run_fill_worker(store, stop_worker, bot))
     logger.info('Bot start polling')
     try:
-        await dp.start_polling(bot, _session=session, scheduler=scheduler)
+        await dp.start_polling(bot, _session=session, fill_orders=store, close_bot_session=False)
     except Exception as e:
         logger.exception(e)
     finally:
-        #await nc.close()
+        stop_worker.set()
+        try:
+            await asyncio.wait_for(worker, timeout=30)
+        except TimeoutError:
+            logger.warning('Обработчик очереди не завершился вовремя')
+        finally:
+            await bot.session.close()
+            await database.engine.dispose()
         logger.info('Connection closed')
 
 

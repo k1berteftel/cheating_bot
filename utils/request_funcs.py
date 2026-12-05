@@ -6,7 +6,7 @@ from cachetools import TTLCache
 
 from config_data.config import Config, load_config
 from datetime import datetime
-from errors import ApiRequestError
+from errors import ApiRequestError, RetryableOrderError, UncertainOrderError
 
 
 config: Config = load_config()
@@ -19,37 +19,36 @@ cache = TTLCache(
 logger = logging.getLogger(__name__)
 
 
-async def create_task(link: str, quantity: int) -> int:
+async def create_task(link: str, service: int, quantity: int) -> int:
     """
     Возвращает ID заказа типа int
     """
-    logger.info(f"input params: {link}, {quantity}")
     params = {
         'r': 'v1/order/create',
         'key': config.sexysmm.api_key,
-        'service': config.sexysmm.service_id,
+        'service': service,
         'link': link,
         'quantity': quantity
     }
-    async with aiohttp.ClientSession() as session:
-        async with session.get(BASE_URL, params=params) as response:
-            logger.info('send request')
-            if response.status not in [200, 201]:
-                try:
-                    err_text = await response.json()
-                except Exception:
-                    err_text = await response.text()
-                error = ApiRequestError.TEXT.format(err=err_text)
-                logger.error(error)
-                raise ApiRequestError
-            data = await response.json()
     try:
+        timeout = aiohttp.ClientTimeout(total=20, connect=5)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            async with session.get(BASE_URL, params=params, allow_redirects=False) as response:
+                if response.status == 429:
+                    raise RetryableOrderError('Сервис ограничил частоту запросов')
+                if 400 <= response.status < 500 and response.status != 408:
+                    raise ApiRequestError(f'Сервис отклонил заявку (HTTP {response.status})')
+                if response.status not in (200, 201):
+                    raise UncertainOrderError(f'Сервис вернул HTTP {response.status}')
+                data = await response.json()
         order_id = int(data['order'])
         if order_id <= 0:
-            raise ValueError('ID заказа должен быть положительным')
-    except (KeyError, TypeError, ValueError) as err:
-        raise ApiRequestError('Сервис не вернул корректный ID заказа') from err
-    return order_id
+            raise ValueError('Некорректный ID заказа')
+        return order_id
+    except aiohttp.ClientConnectorError:
+        raise RetryableOrderError('Не удалось установить соединение') from None
+    except (TimeoutError, aiohttp.ClientError, KeyError, TypeError, ValueError):
+        raise UncertainOrderError('Сервис не подтвердил создание заявки') from None
 
 
 # print(asyncio.run(create_task('https://t.me/reacrive_testing', 10)))

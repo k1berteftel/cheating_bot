@@ -20,7 +20,6 @@ class DB:
 @dataclass
 class SexySMM:
     api_key: str
-    service_id: str
 
 
 
@@ -43,7 +42,6 @@ def load_config(path: str | None = None) -> Config:
             dns=env('dns')
         ),
         sexysmm=SexySMM(
-            api_key=env('sexysmm_api_key'),
-            service_id=env('sexysmm_service_id')
+            api_key=env('sexysmm_api_key')
         )
     )
