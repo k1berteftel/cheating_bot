@@ -24,7 +24,7 @@ from dialogs import get_dialogs
 timezone = pytz.timezone('Europe/Moscow')
 datetime.datetime.now(timezone)
 
-locale.setlocale(locale.LC_ALL, 'ru_RU')
+# locale.setlocale(locale.LC_ALL, 'ru_RU')
 module_path = inspect.getfile(inspect.currentframe())
 module_dir = os.path.realpath(os.path.dirname(module_path))
 
